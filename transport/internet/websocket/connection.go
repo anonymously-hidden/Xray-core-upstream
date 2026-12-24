@@ -25,6 +25,23 @@ type connection struct {
 	keepalive  *task.Periodic
 }
 
+func newClientConnection(conn *websocket.Conn, heartbeatPeriod uint32) *connection {
+	// A short write stall can exceed gorilla's one-second pong deadline.
+	// Once a socket write times out, subsequent data writes fail as well.
+	conn.SetPingHandler(func(data string) error {
+		err := conn.WriteControl(websocket.PongMessage, []byte(data), time.Now().Add(5*time.Second))
+		// Match the default handler during shutdown and temporary contention.
+		if err == websocket.ErrCloseSent {
+			return nil
+		}
+		if e, ok := err.(net.Error); ok && e.Temporary() {
+			return nil
+		}
+		return err
+	})
+	return NewConnection(conn, conn.RemoteAddr(), nil, heartbeatPeriod)
+}
+
 func NewConnection(conn *websocket.Conn, remoteAddr net.Addr, extraReader io.Reader, heartbeatPeriod uint32) *connection {
 	wrappedConn := &connection{
 		conn:       conn,
